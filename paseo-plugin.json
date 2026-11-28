@@ -1,0 +1,9 @@
+{
+  "id": "paseo-notepad",
+  "name": "Workspace Notepad",
+  "description": "A plain-text notepad tab for each workspace.",
+  "media": ["assets/screenshot.png"],
+  "requirements": {
+    "paseo": ">=0.18.0"
+  }
+}
