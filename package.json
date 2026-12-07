@@ -18,7 +18,7 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/host-notes.test.mjs"
+    "test": "node --test tests/"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.18.0",
