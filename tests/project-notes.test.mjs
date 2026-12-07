@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newestNote, normalizeRemote, projectNoteWrite } from "../shared/project-notes.ts";
+import { newestNote, normalizeRemote, projectNoteWrite, syncTargets } from "../shared/project-notes.ts";
 
 test("ssh, https, user@ and .git forms of one repo share a key", () => {
   for (const url of [
@@ -34,4 +34,18 @@ test("project write: unchanged, conflict, write", () => {
     status: "write",
     note: { text: "first", updatedAt: "t1" },
   });
+});
+
+test("syncTargets keeps only the matching repo across hosts", () => {
+  const note = { text: "shared", updatedAt: "t0" };
+  const entries = [
+    { hostId: "pc-a", workspace: { id: "w1", gitRuntime: { remoteUrl: "git@github.com:a/b.git" }, metadata: { "paseo-notepad.note": note } } },
+    { hostId: "pc-b", workspace: { id: "w2", gitRuntime: { remoteUrl: "https://github.com/a/b" } } },
+    { hostId: "pc-b", workspace: { id: "w3", gitRuntime: { remoteUrl: "https://github.com/a/other" } } },
+    { hostId: "pc-b", workspace: { id: "w4", gitRuntime: null } },
+  ];
+  assert.deepEqual(syncTargets(entries, "github.com/a/b"), [
+    { hostId: "pc-a", workspaceId: "w1", note },
+    { hostId: "pc-b", workspaceId: "w2", note: undefined },
+  ]);
 });

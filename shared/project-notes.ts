@@ -27,3 +27,14 @@ export function projectNoteWrite(newest: ProjectNote | null, draft: NoteDraft, n
   if ((newest?.text ?? null) !== draft.base) return { status: "conflict" } as const;
   return { status: "write", note: { text: draft.text, updatedAt: now } } as const;
 }
+
+type WorkspaceEntry = {
+  hostId: string;
+  workspace: { id: string; gitRuntime?: { remoteUrl?: string | null } | null; metadata?: Record<string, unknown> };
+};
+
+export function syncTargets(entries: WorkspaceEntry[], key: string) {
+  return entries
+    .filter(({ workspace }) => normalizeRemote(workspace.gitRuntime?.remoteUrl) === key)
+    .map(({ hostId, workspace }) => ({ hostId, workspaceId: workspace.id, note: workspace.metadata?.[projectNoteKey] }));
+}
