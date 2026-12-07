@@ -2,15 +2,18 @@ import { getPaseoClient, type PluginWorkspacePanelProps, useSettings, useTabStat
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { migrationWrite, normalizeRemote, projectNoteWrite } from "../shared/project-notes";
+import { migrationWrite, normalizeRemote, projectNoteWrite, syncPreference } from "../shared/project-notes";
 import { hostNotes, noteDraftSchema, noteWrite, recoverableDraft, workspaceNotes, type NoteDraft } from "../shared/workspace-notes";
 import { type SaveResult, useProjectNote } from "./use-project-note";
 
 export function Notepad(props: PluginWorkspacePanelProps) {
   const remoteKey = useRemoteKey(props.host.id, props.workspaceId);
+  const preference = useSettings(syncPreference);
   const key = `${props.host.id}:${props.workspaceId}`;
-  if (remoteKey === undefined) return null;
-  if (remoteKey === null) return <Editor key={key} {...props} />;
+  if (remoteKey === undefined || preference.status === "loading") return null;
+  // An unreadable preference falls back to the default (sharing on).
+  const share = preference.status !== "ready" || preference.values.shareAcrossHosts;
+  if (remoteKey === null || !share) return <Editor key={key} {...props} />;
   return <ProjectEditor key={`${key}:${remoteKey}`} remoteKey={remoteKey} {...props} />;
 }
 

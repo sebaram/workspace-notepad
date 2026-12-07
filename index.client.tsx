@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { Notepad } from "./client/notepad";
+import { NotepadSettings } from "./client/settings";
 
 export default function contribute(client: PluginClientContext) {
   const removePanel = client.addWorkspacePanel({
@@ -20,7 +21,15 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
+  const removeSettings = client.addSettingsScreen({
+    id: "settings",
+    title: "Notepad",
+    icon: "NotebookPen",
+    Component: NotepadSettings,
+  });
+
   return () => {
+    removeSettings();
     removeCommand();
     removePanel();
   };

@@ -1,3 +1,4 @@
+import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
 import type { NoteDraft } from "./workspace-notes";
 
@@ -47,3 +48,11 @@ export function migrationWrite(newest: ProjectNote | null, oldNote: string) {
   if (newest || oldNote === "") return { status: "unchanged" } as const;
   return { status: "write", note: { text: oldNote, updatedAt: migrationStamp } } as const;
 }
+
+// Off: this device shows and saves each workspace's own host note, as before cross-host sharing.
+export const syncPreference = defineSettings({
+  id: "sync",
+  scope: "device",
+  version: 1,
+  schema: z.object({ shareAcrossHosts: z.boolean().default(true) }),
+});

@@ -69,3 +69,9 @@ test("migrating an old note never outranks a real shared copy that shows up late
   assert.deepEqual(migrationWrite(real, "old workspace note"), { status: "unchanged" });
   assert.deepEqual(migrationWrite(null, ""), { status: "unchanged" });
 });
+
+test("sharing across hosts is on by default and stored per device", async () => {
+  const { syncPreference } = await import("../shared/project-notes.ts");
+  assert.equal(syncPreference.scope, "device");
+  assert.deepEqual(syncPreference.schema.parse({}), { shareAcrossHosts: true });
+});

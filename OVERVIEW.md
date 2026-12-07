@@ -2,7 +2,7 @@
 
 Open a Paseo workspace, press **Ctrl+K** (**⌘K** on macOS), and select **Open Workspace Notepad**. The editor opens in a tab beside your agents and terminals.
 
-Workspaces of the same git repository share one plain-text note across every host connected to your Paseo app, so the same repo on another PC shows the same note. The repository is matched by its git remote URL, so SSH and HTTPS clones match, and all worktrees of a repo share the note. Repos whose remote is a local path, and workspaces without a git remote, keep a separate note per workspace.
+Workspaces of the same git repository share one plain-text note across every host connected to your Paseo app, so the same repo on another PC shows the same note. The repository is matched by its git remote URL, so SSH and HTTPS clones match, and all worktrees of a repo share the note. Repos whose remote is a local path, and workspaces without a git remote, keep a separate note per workspace. To stop sharing on this device, turn off **Share notes across hosts** under **Settings → Plugins → Notepad**; each workspace then uses its own host note, as before.
 
 A shared note is stored as unencrypted text in the workspace metadata of each matching workspace, on each host. Any client or plugin that can list workspaces on that host can read it, and it stays there after the plugin is removed. A save reaches the hosts that are online at that moment. A host that was offline keeps its older copy until the next save from an app connected to it; the newest copy is always shown. If two hosts save at the same moment, the later save wins.
 
