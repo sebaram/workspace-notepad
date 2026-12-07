@@ -86,6 +86,9 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
 
   return {
     ready: listedHosts.includes(ownHostId),
+    // Every host has finished connecting (online, offline or failed) and every online one is listed.
+    settled: hosts.every((host) => host.status !== "idle" && host.status !== "connecting") &&
+      online.every((host) => listedHosts.includes(host.serverId)),
     note,
     upToDate,
     save,

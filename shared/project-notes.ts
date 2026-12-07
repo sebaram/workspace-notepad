@@ -2,13 +2,14 @@ import { z } from "zod";
 import type { NoteDraft } from "./workspace-notes";
 
 export const projectNoteKey = "paseo-notepad.note";
-export const projectNoteSchema = z.object({ text: z.string(), updatedAt: z.string() });
+export const projectNoteSchema = z.object({ text: z.string(), updatedAt: z.iso.datetime() });
 export type ProjectNote = z.output<typeof projectNoteSchema>;
 
 // Maps ssh/https/user@/.git spellings of one repo to `host/owner/repo`.
 export function normalizeRemote(url: string | null | undefined): string | null {
   const trimmed = url?.trim();
-  if (!trimmed) return null;
+  // Local paths name different repos on different PCs, so they get no shared key.
+  if (!trimmed || /^(?:file:|[./\\]|[a-z]:[\\/])/i.test(trimmed)) return null;
   const match = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/*$/i.exec(trimmed);
   return match ? `${match[1].toLowerCase()}/${match[2]}` : null;
 }
@@ -37,4 +38,12 @@ export function syncTargets(entries: WorkspaceEntry[], key: string) {
   return entries
     .filter(({ workspace }) => normalizeRemote(workspace.gitRuntime?.remoteUrl) === key)
     .map(({ hostId, workspace }) => ({ hostId, workspaceId: workspace.id, note: workspace.metadata?.[projectNoteKey] }));
+}
+
+// Stamped at the epoch so any real shared copy, even on a host not yet listed, outranks it.
+export const migrationStamp = "1970-01-01T00:00:00.000Z";
+
+export function migrationWrite(newest: ProjectNote | null, oldNote: string) {
+  if (newest || oldNote === "") return { status: "unchanged" } as const;
+  return { status: "write", note: { text: oldNote, updatedAt: migrationStamp } } as const;
 }

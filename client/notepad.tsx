@@ -2,7 +2,7 @@ import { getPaseoClient, type PluginWorkspacePanelProps, useSettings, useTabStat
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { normalizeRemote, projectNoteWrite } from "../shared/project-notes";
+import { migrationWrite, normalizeRemote, projectNoteWrite } from "../shared/project-notes";
 import { hostNotes, noteDraftSchema, noteWrite, recoverableDraft, workspaceNotes, type NoteDraft } from "../shared/workspace-notes";
 import { type SaveResult, useProjectNote } from "./use-project-note";
 
@@ -54,20 +54,27 @@ function useMounted() {
 function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: PluginWorkspacePanelProps & { remoteKey: string }) {
   const project = useProjectNote(remoteKey, host.id);
   const settings = useSettings(hostNotes);
+  const copyNote = useCopyNote();
   const { draft, draftRef, storeDraft } = useDraft(tab);
   const mounted = useMounted();
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [lastSave, setLastSave] = useState<SaveResult | null>(null);
-  const { note, ready, save, refresh } = project;
-  const savedText = note?.text ?? null;
-  // One-time move of this workspace's old host note into the shared project note.
+  const { note, ready, settled, refresh } = project;
+  // Keep the debounce keyed on values, not on objects rebuilt by every workspace update.
+  const saveRef = useRef(project.save);
+  saveRef.current = project.save;
+  const noteText = note?.text;
+  const noteStamp = note?.updatedAt;
+  const savedText = noteText ?? null;
+  const settingsLoaded = settings.status !== "loading";
   const oldNote = settings.status === "ready" ? settings.values.notes[workspaceNotes(workspaceId).id] ?? "" : "";
-  const seed = ready && savedText === null && !draft && oldNote !== "" ? oldNote : null;
-  const pending = draft ?? (seed !== null ? { text: seed, base: null } : null);
-  const text = draft?.text ?? savedText ?? seed ?? "";
+  // Move this workspace's old host note in only once every host has reported, so a shared copy is seen first.
+  const migrating = !draft && ready && settled && savedText === null && oldNote !== "";
+  const text = draft?.text ?? savedText ?? (migrating ? oldNote : "");
   const modified = draft !== null;
   const conflict = draft !== null && ready && savedText !== draft.base && savedText !== draft.text;
+  const showOldCopy = oldNote !== "" && savedText !== null && oldNote !== savedText;
   const { setModified } = tab;
 
   useEffect(() => {
@@ -75,8 +82,11 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
   }, [modified, setModified]);
 
   useEffect(() => {
-    if (!ready || saving || saveFailed || !pending) return;
-    const change = projectNoteWrite(note, pending, new Date().toISOString());
+    if (!ready || saving || saveFailed) return;
+    const current = noteText === undefined || noteStamp === undefined ? null : { text: noteText, updatedAt: noteStamp };
+    const change = draft
+      ? projectNoteWrite(current, draft, new Date().toISOString())
+      : migrationWrite(current, settled ? oldNote : "");
     if (change.status === "unchanged" && draft !== null) {
       storeDraft(null);
       return;
@@ -86,7 +96,7 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
     const timeout = setTimeout(async () => {
       if (draftRef.current !== draft) return;
       setSaving(true);
-      const result = await save(change.note);
+      const result = await saveRef.current(change.note);
       if (!mounted.current) return;
       setSaving(false);
       if (result.synced.length === 0) {
@@ -94,24 +104,24 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
         return;
       }
       setLastSave(result);
-      const current = draftRef.current;
-      if (current === draft || current?.text === change.note.text) storeDraft(null);
-      else if (current) storeDraft({ ...current, base: change.note.text });
+      const latest = draftRef.current;
+      if (latest === draft || latest?.text === change.note.text) storeDraft(null);
+      else if (latest) storeDraft({ ...latest, base: change.note.text });
     }, 250);
 
     return () => clearTimeout(timeout);
-  }, [draft, draftRef, mounted, note, pending, ready, save, saveFailed, saving, storeDraft]);
+  }, [draft, draftRef, mounted, noteStamp, noteText, oldNote, ready, saveFailed, saving, settled, storeDraft]);
 
   let status = "Loading note…";
   if (conflict) status = "The shared note changed while you were editing";
   else if (saveFailed) status = "Couldn’t save note to any host";
-  else if (modified || seed !== null) status = "Saving to hosts…";
+  else if (modified || migrating) status = "Saving to hosts…";
   else if (ready) status = project.upToDate.length ? `Synced to ${project.upToDate.length} ${project.upToDate.length === 1 ? "host" : "hosts"}` : "Shared across hosts for this repo";
   const skipped = !conflict && !saveFailed && lastSave?.skipped.length ? `Not synced: ${lastSave.skipped.join(", ")}` : null;
 
   return (
     <NoteView
-      canEdit={ready}
+      canEdit={ready && settingsLoaded}
       danger={conflict || saveFailed}
       draftTooLarge={modified && recoverableDraft(draft) === null}
       layout={layout}
@@ -120,6 +130,9 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
       text={text}
       theme={theme}
       warning={skipped}
+      toolbar={showOldCopy ? (
+        <LinkButton color={theme.colors.accent} label="Copy previous workspace note" onPress={() => copyNote(oldNote)} />
+      ) : null}
       actions={conflict ? (
         <>
           <LinkButton color={theme.colors.accent} label="Keep my edit" onPress={() => draft && storeDraft({ ...draft, base: savedText })} />
@@ -132,11 +145,23 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
   );
 }
 
+function useCopyNote() {
+  const toast = useToast();
+  return useCallback(async (note: string) => {
+    try {
+      await copyText(note);
+      toast.show("Note copied");
+    } catch {
+      toast.error("Couldn’t copy the note");
+    }
+  }, [toast]);
+}
+
 function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) {
   const deviceDefinition = useMemo(() => workspaceNotes(workspaceId), [workspaceId]);
   const deviceNote = useSettings(deviceDefinition);
   const settings = useSettings(hostNotes);
-  const toast = useToast();
+  const copyNote = useCopyNote();
   const { draft, draftRef, storeDraft } = useDraft(tab);
   const mounted = useMounted();
   const retryAvailable = useRef(true);
@@ -231,15 +256,6 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
     setSaveFailure(null);
   }
 
-  async function copyNote(note: string) {
-    try {
-      await copyText(note);
-      toast.show("Note copied");
-    } catch {
-      toast.error("Couldn’t copy the note");
-    }
-  }
-
   const loadFailed = settings.status === "error" || settings.status === "invalid";
   let status = "Loading note…";
   if (loadFailed) status = "Couldn’t load note from host";
@@ -301,16 +317,7 @@ function NoteView({ text, canEdit, onChange, status, danger, draftTooLarge, warn
   layout: PluginWorkspacePanelProps["layout"];
 }) {
   const { colors } = theme;
-  const toast = useToast();
-
-  async function copyAll() {
-    try {
-      await copyText(text);
-      toast.show("Note copied");
-    } catch {
-      toast.error("Couldn’t copy the note");
-    }
-  }
+  const copyNote = useCopyNote();
 
   return (
     <View style={[styles.panel, { backgroundColor: colors.surface0, padding: layout.compact ? 8 : 12 }]}>
@@ -319,7 +326,7 @@ function NoteView({ text, canEdit, onChange, status, danger, draftTooLarge, warn
         <Pressable
           accessibilityRole="button"
           disabled={text.length === 0}
-          onPress={copyAll}
+          onPress={() => copyNote(text)}
           style={[styles.button, { backgroundColor: colors.surface2 }]}
         >
           <Text style={{ color: text.length ? colors.foreground : colors.foregroundMuted }}>Copy all</Text>

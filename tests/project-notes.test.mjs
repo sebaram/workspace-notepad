@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { newestNote, normalizeRemote, projectNoteWrite, syncTargets } from "../shared/project-notes.ts";
+import { migrationWrite, newestNote, normalizeRemote, projectNoteWrite, syncTargets } from "../shared/project-notes.ts";
 
 test("ssh, https, user@ and .git forms of one repo share a key", () => {
   for (const url of [
@@ -48,4 +48,24 @@ test("syncTargets keeps only the matching repo across hosts", () => {
     { hostId: "pc-a", workspaceId: "w1", note },
     { hostId: "pc-b", workspaceId: "w2", note: undefined },
   ]);
+});
+
+test("local and relative remotes get no shared key, so unrelated repos never share a note", () => {
+  for (const url of ["../shared", "C:/repos/x", "C:\\repos\\x", "file:///srv/x.git", "/srv/x.git", "./x"]) {
+    assert.equal(normalizeRemote(url), null, url);
+  }
+});
+
+test("a copy with a bogus updatedAt cannot win forever", () => {
+  const real = { text: "real", updatedAt: "2026-12-02T00:00:00.000Z" };
+  assert.deepEqual(newestNote([real, { text: "bogus", updatedAt: "zzz" }]), real);
+});
+
+test("migrating an old note never outranks a real shared copy that shows up later", () => {
+  const change = migrationWrite(null, "old workspace note");
+  assert.equal(change.status, "write");
+  const real = { text: "B-notes", updatedAt: "2026-12-01T00:00:00.000Z" };
+  assert.deepEqual(newestNote([change.note, real]), real);
+  assert.deepEqual(migrationWrite(real, "old workspace note"), { status: "unchanged" });
+  assert.deepEqual(migrationWrite(null, ""), { status: "unchanged" });
 });
