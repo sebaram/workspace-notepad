@@ -56,3 +56,17 @@ export const syncPreference = defineSettings({
   version: 1,
   schema: z.object({ shareAcrossHosts: z.boolean().default(true) }),
 });
+
+// Splits per-target write outcomes into host lists; ownRejected means this host can't store shared notes.
+export function writeSummary(targets: { hostId: string }[], fulfilled: boolean[], ownHostId: string) {
+  const ok = new Set<string>();
+  const bad = new Set<string>();
+  targets.forEach((target, index) => (fulfilled[index] ? ok : bad).add(target.hostId));
+  const failed = [...bad].filter((id) => !ok.has(id));
+  return { synced: [...ok], failed, ownRejected: failed.includes(ownHostId) };
+}
+
+// A tab draft saved by the per-workspace release is based on the old host note, not on a shared note.
+export function isLegacyDraft(draft: NoteDraft | null, sharedText: string | null, oldNote: string) {
+  return draft !== null && sharedText === null && oldNote !== "" && draft.base === oldNote;
+}

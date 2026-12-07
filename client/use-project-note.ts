@@ -1,9 +1,9 @@
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { newestNote, projectNoteKey, syncTargets, type ProjectNote } from "../shared/project-notes";
+import { newestNote, projectNoteKey, syncTargets, writeSummary, type ProjectNote } from "../shared/project-notes";
 
 type Target = ReturnType<typeof syncTargets>[number];
-export type SaveResult = { synced: string[]; skipped: string[] };
+export type SaveResult = { synced: string[]; skipped: string[]; ownRejected: boolean };
 
 async function listAll(serverId: string) {
   const workspaces = getPaseoClient(serverId).workspaces;
@@ -67,17 +67,16 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
   const save = useCallback(async (note: ProjectNote): Promise<SaveResult> => {
     const writes = await Promise.allSettled(targets.map((target) =>
       getPaseoClient(target.hostId).workspaces.ref(target.workspaceId).setMetadata({ [projectNoteKey]: note })));
-    const synced = new Set<string>();
-    const failed = new Set<string>();
-    writes.forEach((write, index) => (write.status === "fulfilled" ? synced : failed).add(targets[index].hostId));
+    const fulfilled = writes.map((write) => write.status === "fulfilled");
+    const { synced, failed, ownRejected } = writeSummary(targets, fulfilled, ownHostId);
     // Show our own write now rather than waiting for the host's update to echo back.
-    const written = new Set(targets.filter((_, index) => writes[index].status === "fulfilled"));
+    const written = new Set(targets.filter((_, index) => fulfilled[index]));
     setTargets((current) => current.map((target) => (written.has(target) ? { ...target, note } : target)));
     const label = (id: string) => labels.get(id) ?? id;
     const offline = hosts.filter((host) => host.status !== "online").map((host) => host.serverId);
-    const skipped = [...failed, ...offline].filter((id) => !synced.has(id));
-    return { synced: [...synced].map(label), skipped: [...new Set(skipped)].map(label) };
-  }, [hosts, labels, targets]);
+    const skipped = [...new Set([...failed, ...offline])].filter((id) => !synced.includes(id));
+    return { synced: synced.map(label), skipped: skipped.map(label), ownRejected };
+  }, [hosts, labels, ownHostId, targets]);
 
   const note = newestNote(targets.map((target) => target.note));
   const upToDate = [...new Set(targets

@@ -2,19 +2,29 @@ import { getPaseoClient, type PluginWorkspacePanelProps, useSettings, useTabStat
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { migrationWrite, normalizeRemote, projectNoteWrite, syncPreference } from "../shared/project-notes";
+import { isLegacyDraft, migrationWrite, normalizeRemote, projectNoteWrite, syncPreference } from "../shared/project-notes";
 import { hostNotes, noteDraftSchema, noteWrite, recoverableDraft, workspaceNotes, type NoteDraft } from "../shared/workspace-notes";
 import { type SaveResult, useProjectNote } from "./use-project-note";
 
 export function Notepad(props: PluginWorkspacePanelProps) {
   const remoteKey = useRemoteKey(props.host.id, props.workspaceId);
   const preference = useSettings(syncPreference);
+  // Set when this host can't store shared notes (no workspace metadata); carries the unsaved draft over.
+  const [unsupported, setUnsupported] = useState<{ draft: NoteDraft | null } | null>(null);
   const key = `${props.host.id}:${props.workspaceId}`;
   if (remoteKey === undefined || preference.status === "loading") return null;
   // An unreadable preference falls back to the default (sharing on).
   const share = preference.status !== "ready" || preference.values.shareAcrossHosts;
+  if (unsupported) return <Editor key={`${key}:fallback`} initialDraft={unsupported.draft} {...props} />;
   if (remoteKey === null || !share) return <Editor key={key} {...props} />;
-  return <ProjectEditor key={`${key}:${remoteKey}`} remoteKey={remoteKey} {...props} />;
+  return (
+    <ProjectEditor
+      key={`${key}:${remoteKey}`}
+      remoteKey={remoteKey}
+      onUnsupported={(draft) => setUnsupported({ draft })}
+      {...props}
+    />
+  );
 }
 
 // undefined while resolving; null when the workspace has no git remote.
@@ -33,10 +43,11 @@ function useRemoteKey(hostId: string, workspaceId: string) {
   return remoteKey;
 }
 
-function useDraft(tab: PluginWorkspacePanelProps["tab"]) {
+function useDraft(tab: PluginWorkspacePanelProps["tab"], initialDraft?: NoteDraft | null) {
   const [restoredDraft, persistDraft] = useTabState(tab, noteDraftSchema, null);
-  const [draft, setDraft] = useState(restoredDraft);
-  const draftRef = useRef(restoredDraft);
+  const start = initialDraft !== undefined ? initialDraft : restoredDraft;
+  const [draft, setDraft] = useState(start);
+  const draftRef = useRef(start);
   const storeDraft = useCallback((next: NoteDraft | null) => {
     draftRef.current = next;
     setDraft(next);
@@ -54,7 +65,10 @@ function useMounted() {
   return mounted;
 }
 
-function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: PluginWorkspacePanelProps & { remoteKey: string }) {
+function ProjectEditor({ remoteKey, onUnsupported, workspaceId, host, tab, theme, layout }: PluginWorkspacePanelProps & {
+  remoteKey: string;
+  onUnsupported: (draft: NoteDraft | null) => void;
+}) {
   const project = useProjectNote(remoteKey, host.id);
   const settings = useSettings(hostNotes);
   const copyNote = useCopyNote();
@@ -67,6 +81,8 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
   // Keep the debounce keyed on values, not on objects rebuilt by every workspace update.
   const saveRef = useRef(project.save);
   saveRef.current = project.save;
+  const onUnsupportedRef = useRef(onUnsupported);
+  onUnsupportedRef.current = onUnsupported;
   const noteText = note?.text;
   const noteStamp = note?.updatedAt;
   const savedText = noteText ?? null;
@@ -84,8 +100,15 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
     setModified(modified);
   }, [modified, setModified]);
 
+  // A tab draft from the per-workspace release was based on the old note, not a shared one.
+  useEffect(() => {
+    if (ready && draft && isLegacyDraft(draft, savedText, oldNote)) storeDraft({ ...draft, base: null });
+  }, [draft, oldNote, ready, savedText, storeDraft]);
+
   useEffect(() => {
     if (!ready || saving || saveFailed) return;
+    // A draft that assumes no shared note exists waits until every host has reported, like migration.
+    if (draft?.base === null && !settled) return;
     const current = noteText === undefined || noteStamp === undefined ? null : { text: noteText, updatedAt: noteStamp };
     const change = draft
       ? projectNoteWrite(current, draft, new Date().toISOString())
@@ -102,6 +125,10 @@ function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: Plu
       const result = await saveRef.current(change.note);
       if (!mounted.current) return;
       setSaving(false);
+      if (result.ownRejected) {
+        onUnsupportedRef.current(draftRef.current);
+        return;
+      }
       if (result.synced.length === 0) {
         setSaveFailed(true);
         return;
@@ -160,12 +187,12 @@ function useCopyNote() {
   }, [toast]);
 }
 
-function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) {
+function Editor({ initialDraft, workspaceId, tab, theme, layout }: PluginWorkspacePanelProps & { initialDraft?: NoteDraft | null }) {
   const deviceDefinition = useMemo(() => workspaceNotes(workspaceId), [workspaceId]);
   const deviceNote = useSettings(deviceDefinition);
   const settings = useSettings(hostNotes);
   const copyNote = useCopyNote();
-  const { draft, draftRef, storeDraft } = useDraft(tab);
+  const { draft, draftRef, storeDraft } = useDraft(tab, initialDraft);
   const mounted = useMounted();
   const retryAvailable = useRef(true);
   const [saveFailure, setSaveFailure] = useState<{ revision: string; retryOnNewRevision: boolean } | null>(null);

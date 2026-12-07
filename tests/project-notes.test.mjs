@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { migrationWrite, newestNote, normalizeRemote, projectNoteWrite, syncTargets } from "../shared/project-notes.ts";
+import { isLegacyDraft, migrationWrite, newestNote, normalizeRemote, projectNoteWrite, syncTargets, writeSummary } from "../shared/project-notes.ts";
 
 test("ssh, https, user@ and .git forms of one repo share a key", () => {
   for (const url of [
@@ -74,4 +74,24 @@ test("sharing across hosts is on by default and stored per device", async () => 
   const { syncPreference } = await import("../shared/project-notes.ts");
   assert.equal(syncPreference.scope, "device");
   assert.deepEqual(syncPreference.schema.parse({}), { shareAcrossHosts: true });
+});
+
+test("a host that rejects the metadata write is reported so the editor can fall back to its own note", () => {
+  const targets = [{ hostId: "own" }, { hostId: "own" }, { hostId: "other" }];
+  assert.deepEqual(writeSummary(targets, [false, false, true], "own"), {
+    synced: ["other"], failed: ["own"], ownRejected: true,
+  });
+  assert.deepEqual(writeSummary(targets, [true, false, true], "own"), {
+    synced: ["own", "other"], failed: [], ownRejected: false,
+  });
+  assert.equal(writeSummary([{ hostId: "other" }], [false], "own").ownRejected, false);
+});
+
+test("a draft restored from before the upgrade is not mistaken for a conflict", () => {
+  const legacy = { text: "old + edit", base: "old" };
+  assert.equal(isLegacyDraft(legacy, null, "old"), true);
+  assert.equal(isLegacyDraft(legacy, "shared", "old"), false);
+  assert.equal(isLegacyDraft({ text: "x", base: null }, null, "old"), false);
+  assert.equal(isLegacyDraft(legacy, null, ""), false);
+  assert.equal(isLegacyDraft(null, null, "old"), false);
 });
