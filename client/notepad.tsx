@@ -1,11 +1,135 @@
-import { type PluginWorkspacePanelProps, useSettings, useTabState } from "@getpaseo/plugin/client";
+import { getPaseoClient, type PluginWorkspacePanelProps, useSettings, useTabState } from "@getpaseo/plugin/client";
 import { copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { normalizeRemote, projectNoteWrite } from "../shared/project-notes";
 import { hostNotes, noteDraftSchema, noteWrite, recoverableDraft, workspaceNotes, type NoteDraft } from "../shared/workspace-notes";
+import { type SaveResult, useProjectNote } from "./use-project-note";
 
 export function Notepad(props: PluginWorkspacePanelProps) {
-  return <Editor key={`${props.host.id}:${props.workspaceId}`} {...props} />;
+  const remoteKey = useRemoteKey(props.host.id, props.workspaceId);
+  const key = `${props.host.id}:${props.workspaceId}`;
+  if (remoteKey === undefined) return null;
+  if (remoteKey === null) return <Editor key={key} {...props} />;
+  return <ProjectEditor key={`${key}:${remoteKey}`} remoteKey={remoteKey} {...props} />;
+}
+
+// undefined while resolving; null when the workspace has no git remote.
+function useRemoteKey(hostId: string, workspaceId: string) {
+  const [remoteKey, setRemoteKey] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    const workspace = getPaseoClient(hostId).workspaces.ref(workspaceId);
+    const current = workspace.current();
+    const resolved = current ? Promise.resolve(current) : workspace.refresh().catch(() => null);
+    void resolved.then((descriptor) => {
+      if (active) setRemoteKey(normalizeRemote(descriptor?.gitRuntime?.remoteUrl));
+    });
+    return () => { active = false; };
+  }, [hostId, workspaceId]);
+  return remoteKey;
+}
+
+function useDraft(tab: PluginWorkspacePanelProps["tab"]) {
+  const [restoredDraft, persistDraft] = useTabState(tab, noteDraftSchema, null);
+  const [draft, setDraft] = useState(restoredDraft);
+  const draftRef = useRef(restoredDraft);
+  const storeDraft = useCallback((next: NoteDraft | null) => {
+    draftRef.current = next;
+    setDraft(next);
+    persistDraft(recoverableDraft(next));
+  }, [persistDraft]);
+  return { draft, draftRef, storeDraft };
+}
+
+function useMounted() {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return mounted;
+}
+
+function ProjectEditor({ remoteKey, workspaceId, host, tab, theme, layout }: PluginWorkspacePanelProps & { remoteKey: string }) {
+  const project = useProjectNote(remoteKey, host.id);
+  const settings = useSettings(hostNotes);
+  const { draft, draftRef, storeDraft } = useDraft(tab);
+  const mounted = useMounted();
+  const [saving, setSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [lastSave, setLastSave] = useState<SaveResult | null>(null);
+  const { note, ready, save, refresh } = project;
+  const savedText = note?.text ?? null;
+  // One-time move of this workspace's old host note into the shared project note.
+  const oldNote = settings.status === "ready" ? settings.values.notes[workspaceNotes(workspaceId).id] ?? "" : "";
+  const seed = ready && savedText === null && !draft && oldNote !== "" ? oldNote : null;
+  const pending = draft ?? (seed !== null ? { text: seed, base: null } : null);
+  const text = draft?.text ?? savedText ?? seed ?? "";
+  const modified = draft !== null;
+  const conflict = draft !== null && ready && savedText !== draft.base && savedText !== draft.text;
+  const { setModified } = tab;
+
+  useEffect(() => {
+    setModified(modified);
+  }, [modified, setModified]);
+
+  useEffect(() => {
+    if (!ready || saving || saveFailed || !pending) return;
+    const change = projectNoteWrite(note, pending, new Date().toISOString());
+    if (change.status === "unchanged" && draft !== null) {
+      storeDraft(null);
+      return;
+    }
+    if (change.status !== "write") return;
+
+    const timeout = setTimeout(async () => {
+      if (draftRef.current !== draft) return;
+      setSaving(true);
+      const result = await save(change.note);
+      if (!mounted.current) return;
+      setSaving(false);
+      if (result.synced.length === 0) {
+        setSaveFailed(true);
+        return;
+      }
+      setLastSave(result);
+      const current = draftRef.current;
+      if (current === draft || current?.text === change.note.text) storeDraft(null);
+      else if (current) storeDraft({ ...current, base: change.note.text });
+    }, 250);
+
+    return () => clearTimeout(timeout);
+  }, [draft, draftRef, mounted, note, pending, ready, save, saveFailed, saving, storeDraft]);
+
+  let status = "Loading note…";
+  if (conflict) status = "The shared note changed while you were editing";
+  else if (saveFailed) status = "Couldn’t save note to any host";
+  else if (modified || seed !== null) status = "Saving to hosts…";
+  else if (ready) status = project.upToDate.length ? `Synced to ${project.upToDate.length} ${project.upToDate.length === 1 ? "host" : "hosts"}` : "Shared across hosts for this repo";
+  const skipped = !conflict && !saveFailed && lastSave?.skipped.length ? `Not synced: ${lastSave.skipped.join(", ")}` : null;
+
+  return (
+    <NoteView
+      canEdit={ready}
+      danger={conflict || saveFailed}
+      draftTooLarge={modified && recoverableDraft(draft) === null}
+      layout={layout}
+      onChange={(next) => storeDraft({ text: next, base: draftRef.current ? draftRef.current.base : savedText })}
+      status={status}
+      text={text}
+      theme={theme}
+      warning={skipped}
+      actions={conflict ? (
+        <>
+          <LinkButton color={theme.colors.accent} label="Keep my edit" onPress={() => draft && storeDraft({ ...draft, base: savedText })} />
+          <LinkButton color={theme.colors.accent} label="Use shared note" onPress={() => storeDraft(null)} />
+        </>
+      ) : saveFailed ? (
+        <LinkButton color={theme.colors.accent} label="Retry" onPress={async () => { await refresh(); setSaveFailed(false); }} />
+      ) : null}
+    />
+  );
 }
 
 function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) {
@@ -13,10 +137,8 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
   const deviceNote = useSettings(deviceDefinition);
   const settings = useSettings(hostNotes);
   const toast = useToast();
-  const [restoredDraft, persistDraft] = useTabState(tab, noteDraftSchema, null);
-  const [draft, setDraft] = useState(restoredDraft);
-  const draftRef = useRef(restoredDraft);
-  const mounted = useRef(false);
+  const { draft, draftRef, storeDraft } = useDraft(tab);
+  const mounted = useMounted();
   const retryAvailable = useRef(true);
   const [saveFailure, setSaveFailure] = useState<{ revision: string; retryOnNewRevision: boolean } | null>(null);
   const [skipDeviceImport, setSkipDeviceImport] = useState(false);
@@ -42,17 +164,6 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
     savedText !== draft.base && savedText !== draft.text;
   const importing = values !== null && savedText === null && legacyToImport !== "" && !modified;
   const showLegacyCopy = legacyText !== "" && savedText !== null && legacyText !== savedText;
-
-  const storeDraft = useCallback((next: NoteDraft | null) => {
-    draftRef.current = next;
-    setDraft(next);
-    persistDraft(recoverableDraft(next));
-  }, [persistDraft]);
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
 
   useEffect(() => {
     setModified(modified);
@@ -94,7 +205,7 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
     }, 250);
 
     return () => clearTimeout(timeout);
-  }, [draft, key, legacyToImport, reload, revision, save, saving, saveFailed, storeDraft, values]);
+  }, [draft, draftRef, key, legacyToImport, mounted, reload, revision, save, saving, saveFailed, storeDraft, values]);
 
   function editNote(nextText: string) {
     const current = draftRef.current;
@@ -138,20 +249,77 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
   else if (legacyLoadFailed) status = "Previous device note could not be loaded";
   else if (canEdit) status = "Saved on host";
 
-  const statusColor = loadFailed || legacyLoadFailed || saveFailed || conflict ? colors.statusDanger : colors.foregroundMuted;
+  return (
+    <NoteView
+      canEdit={canEdit}
+      danger={loadFailed || legacyLoadFailed || saveFailed || conflict}
+      draftTooLarge={draftTooLarge}
+      layout={layout}
+      onChange={editNote}
+      status={status}
+      text={text}
+      theme={theme}
+      toolbar={showLegacyCopy ? (
+        <LinkButton color={colors.accent} label="Copy previous device note" onPress={() => copyNote(legacyText)} />
+      ) : null}
+      actions={conflict ? (
+        <>
+          <LinkButton color={colors.accent} label="Keep my edit" onPress={keepMyEdit} />
+          <LinkButton color={colors.accent} label="Use host note" onPress={useHostNote} />
+        </>
+      ) : legacyLoadFailed ? (
+        <>
+          <LinkButton color={colors.accent} label="Retry device note" onPress={deviceNote.reload} />
+          <LinkButton color={colors.accent} label="Continue without importing" onPress={() => setSkipDeviceImport(true)} />
+        </>
+      ) : saveFailed || loadFailed ? (
+        <LinkButton color={colors.accent} label="Retry" onPress={retrySave} />
+      ) : null}
+    />
+  );
+}
+
+function LinkButton({ color, label, onPress }: { color: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={styles.button}>
+      <Text style={{ color }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function NoteView({ text, canEdit, onChange, status, danger, draftTooLarge, warning, toolbar, actions, theme, layout }: {
+  text: string;
+  canEdit: boolean;
+  onChange: (text: string) => void;
+  status: string;
+  danger: boolean;
+  draftTooLarge: boolean;
+  warning?: string | null;
+  toolbar?: ReactNode;
+  actions?: ReactNode;
+  theme: PluginWorkspacePanelProps["theme"];
+  layout: PluginWorkspacePanelProps["layout"];
+}) {
+  const { colors } = theme;
+  const toast = useToast();
+
+  async function copyAll() {
+    try {
+      await copyText(text);
+      toast.show("Note copied");
+    } catch {
+      toast.error("Couldn’t copy the note");
+    }
+  }
 
   return (
     <View style={[styles.panel, { backgroundColor: colors.surface0, padding: layout.compact ? 8 : 12 }]}>
       <View style={styles.toolbar}>
-        {showLegacyCopy ? (
-          <Pressable accessibilityRole="button" onPress={() => copyNote(legacyText)} style={styles.button}>
-            <Text style={{ color: colors.accent }}>Copy previous device note</Text>
-          </Pressable>
-        ) : null}
+        {toolbar}
         <Pressable
           accessibilityRole="button"
           disabled={text.length === 0}
-          onPress={() => copyNote(text)}
+          onPress={copyAll}
           style={[styles.button, { backgroundColor: colors.surface2 }]}
         >
           <Text style={{ color: text.length ? colors.foreground : colors.foregroundMuted }}>Copy all</Text>
@@ -162,7 +330,7 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
         autoCapitalize="none"
         editable={canEdit}
         multiline
-        onChangeText={editNote}
+        onChangeText={onChange}
         placeholder={canEdit ? "Write a note…" : undefined}
         placeholderTextColor={colors.foregroundMuted}
         style={[styles.input, { backgroundColor: colors.surface1, borderColor: colors.border, color: colors.foreground }]}
@@ -178,32 +346,13 @@ function Editor({ workspaceId, tab, theme, layout }: PluginWorkspacePanelProps) 
           </Text>
         ) : null}
         <View style={styles.toolbar}>
-          <Text accessibilityLiveRegion="polite" style={[styles.footerText, { color: statusColor }]}>
+          <Text accessibilityLiveRegion="polite" style={[styles.footerText, { color: danger ? colors.statusDanger : colors.foregroundMuted }]}>
             {status}
           </Text>
-          {conflict ? (
-            <>
-              <Pressable accessibilityRole="button" onPress={keepMyEdit} style={styles.button}>
-                <Text style={{ color: colors.accent }}>Keep my edit</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={useHostNote} style={styles.button}>
-                <Text style={{ color: colors.accent }}>Use host note</Text>
-              </Pressable>
-            </>
-          ) : legacyLoadFailed ? (
-            <>
-              <Pressable accessibilityRole="button" onPress={deviceNote.reload} style={styles.button}>
-                <Text style={{ color: colors.accent }}>Retry device note</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" onPress={() => setSkipDeviceImport(true)} style={styles.button}>
-                <Text style={{ color: colors.accent }}>Continue without importing</Text>
-              </Pressable>
-            </>
-          ) : saveFailed || loadFailed ? (
-            <Pressable accessibilityRole="button" onPress={retrySave} style={styles.button}>
-              <Text style={{ color: colors.accent }}>Retry</Text>
-            </Pressable>
+          {warning ? (
+            <Text style={[styles.footerText, { color: colors.statusWarning }]}>{warning}</Text>
           ) : null}
+          {actions}
         </View>
       </View>
     </View>

@@ -70,15 +70,24 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
     const synced = new Set<string>();
     const failed = new Set<string>();
     writes.forEach((write, index) => (write.status === "fulfilled" ? synced : failed).add(targets[index].hostId));
+    // Show our own write now rather than waiting for the host's update to echo back.
+    const written = new Set(targets.filter((_, index) => writes[index].status === "fulfilled"));
+    setTargets((current) => current.map((target) => (written.has(target) ? { ...target, note } : target)));
     const label = (id: string) => labels.get(id) ?? id;
     const offline = hosts.filter((host) => host.status !== "online").map((host) => host.serverId);
     const skipped = [...failed, ...offline].filter((id) => !synced.has(id));
     return { synced: [...synced].map(label), skipped: [...new Set(skipped)].map(label) };
   }, [hosts, labels, targets]);
 
+  const note = newestNote(targets.map((target) => target.note));
+  const upToDate = [...new Set(targets
+    .filter((target) => note && newestNote([target.note])?.updatedAt === note.updatedAt)
+    .map((target) => labels.get(target.hostId) ?? target.hostId))];
+
   return {
     ready: listedHosts.includes(ownHostId),
-    note: newestNote(targets.map((target) => target.note)),
+    note,
+    upToDate,
     save,
     refresh,
   };

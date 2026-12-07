@@ -1,6 +1,6 @@
 # Workspace Notepad
 
-A plain-text notepad tab for each Paseo workspace. Notes autosave on your Paseo host, so you can open the same note on another connected device.
+A plain-text notepad tab for each Paseo workspace. Notes autosave on your Paseo host, so you can open the same note on another connected device. Workspaces of the same git repository share one note across all hosts connected to your Paseo app.
 
 Requires Paseo 0.18.0 or later. Run the following on the Paseo host, or enter the Git source in **Settings → Plugins**.
 
