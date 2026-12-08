@@ -11,9 +11,17 @@ export function normalizeRemote(url: string | null | undefined): string | null {
   const trimmed = url?.trim();
   // Local paths name different repos on different PCs, so they get no shared key.
   if (!trimmed || /^(?:file:|[./\\]|[a-z]:[\\/])/i.test(trimmed)) return null;
-  const match = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/](.+?)(?:\.git)?\/*$/i.exec(trimmed);
-  return match ? `${match[1].toLowerCase()}/${match[2]}` : null;
+  const match = /^(?:([a-z+]+):\/\/)?(?:[^@/]+@)?([^/:]+)(?::(\d+))?[:/](.+?)(?:\.git)?\/*$/i.exec(trimmed);
+  if (!match) return null;
+  const [, scheme, host, port, path] = match;
+  // scp-style `host:123/repo` has no port; the digits are the first path segment.
+  if (!scheme && port) return `${host.toLowerCase()}/${port}/${path}`;
+  // A non-default port can serve a different repo at the same host/path, so it stays in the key.
+  const keepPort = port && port !== defaultPorts[scheme.toLowerCase()];
+  return `${host.toLowerCase()}${keepPort ? `:${port}` : ""}/${path}`;
 }
+
+const defaultPorts: Record<string, string> = { ssh: "22", "git+ssh": "22", "ssh+git": "22", https: "443", http: "80", git: "9418" };
 
 export function newestNote(values: unknown[]): ProjectNote | null {
   let newest: ProjectNote | null = null;

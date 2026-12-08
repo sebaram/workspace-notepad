@@ -11,7 +11,16 @@ test("ssh, https, user@ and .git forms of one repo share a key", () => {
   ]) {
     assert.equal(normalizeRemote(url), "github.com/Sebaram/workspace-notepad");
   }
+  assert.equal(normalizeRemote("ssh://git@github.com:22/Sebaram/workspace-notepad"), "github.com/Sebaram/workspace-notepad");
+  assert.equal(normalizeRemote("https://github.com:443/Sebaram/workspace-notepad"), "github.com/Sebaram/workspace-notepad");
   assert.equal(normalizeRemote(null), null);
+});
+
+test("non-default ports stay in the key", () => {
+  assert.equal(normalizeRemote("ssh://git@git.example.com:2222/team/app.git"), "git.example.com:2222/team/app");
+  assert.equal(normalizeRemote("https://git.example.com:8443/team/app"), "git.example.com:8443/team/app");
+  assert.notEqual(normalizeRemote("https://git.example.com:8443/team/app"), normalizeRemote("https://git.example.com/team/app"));
+  assert.equal(normalizeRemote("git@git.example.com:2222/app.git"), "git.example.com/2222/app");
   assert.equal(normalizeRemote(""), null);
 });
 

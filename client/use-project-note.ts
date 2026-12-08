@@ -47,11 +47,11 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
       const stop = workspaces.subscribe((update) => {
         if (update.kind !== "upsert") return;
         const [match] = syncTargets([{ hostId: serverId, workspace: update.workspace }], remoteKey);
-        if (!match) return;
-        setTargets((current) => [
-          ...current.filter((t) => t.hostId !== serverId || t.workspaceId !== match.workspaceId),
-          match,
-        ]);
+        // A workspace whose remote changed to another repo drops out of the write list.
+        setTargets((current) => {
+          const rest = current.filter((t) => t.hostId !== serverId || t.workspaceId !== update.workspace.id);
+          return match ? [...rest, match] : rest.length === current.length ? current : rest;
+        });
       });
       return () => {
         stop();
