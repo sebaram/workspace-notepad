@@ -7,6 +7,8 @@ export default function contribute(client: PluginClientContext) {
     id: "notepad",
     title: "Notepad",
     icon: "NotebookPen",
+    // explorer: the only tab launcher phones offer is the Explorer's "+" menu.
+    locations: ["workspace", "explorer"],
     Component: Notepad,
   });
 
