@@ -1,6 +1,6 @@
 import { getPaseoClient, useHosts } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { newestNote, projectNoteKey, syncTargets, writeSummary, type ProjectNote } from "../shared/project-notes";
+import { hostsSettled, newestNote, projectNoteKey, syncTargets, writeSummary, type ProjectNote } from "../shared/project-notes";
 
 type Target = ReturnType<typeof syncTargets>[number];
 export type SaveResult = { synced: string[]; skipped: string[]; ownRejected: boolean };
@@ -23,6 +23,13 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
   const onlineIds = online.map((host) => host.serverId).join("\n");
   const [targets, setTargets] = useState<Target[]>([]);
   const [listedHosts, setListedHosts] = useState<string[]>([]);
+  const [answeredHosts, setAnsweredHosts] = useState<string[]>([]);
+  // Phones keep unused hosts idle, so they can't block a first save for long.
+  const [graceOver, setGraceOver] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setGraceOver(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
   const generation = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -34,6 +41,7 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
     const entries = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
     setTargets(syncTargets(entries, remoteKey));
     setListedHosts(listed);
+    setAnsweredHosts(ids);
   }, [onlineIds, remoteKey]);
 
   useEffect(() => {
@@ -85,9 +93,7 @@ export function useProjectNote(remoteKey: string, ownHostId: string) {
 
   return {
     ready: listedHosts.includes(ownHostId),
-    // Every host has finished connecting (online, offline or failed) and every online one is listed.
-    settled: hosts.every((host) => host.status !== "idle" && host.status !== "connecting") &&
-      online.every((host) => listedHosts.includes(host.serverId)),
+    settled: hostsSettled(hosts, answeredHosts, graceOver),
     note,
     upToDate,
     save,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isLegacyDraft, migrationWrite, newestNote, normalizeRemote, projectNoteWrite, syncTargets, writeSummary } from "../shared/project-notes.ts";
+import { hostsSettled, isLegacyDraft, migrationWrite, newestNote, normalizeRemote, projectNoteWrite, syncTargets, writeSummary } from "../shared/project-notes.ts";
 
 test("ssh, https, user@ and .git forms of one repo share a key", () => {
   for (const url of [
@@ -103,4 +103,12 @@ test("a draft restored from before the upgrade is not mistaken for a conflict", 
   assert.equal(isLegacyDraft({ text: "x", base: null }, null, "old"), false);
   assert.equal(isLegacyDraft(legacy, null, ""), false);
   assert.equal(isLegacyDraft(null, null, "old"), false);
+});
+
+test("hosts settle without waiting forever on idle hosts or failed lists", () => {
+  const hosts = [{ serverId: "a", status: "online" }, { serverId: "b", status: "idle" }];
+  assert.equal(hostsSettled(hosts, ["a"], false), false);
+  assert.equal(hostsSettled(hosts, ["a"], true), true);
+  assert.equal(hostsSettled(hosts, [], true), false);
+  assert.equal(hostsSettled([{ serverId: "a", status: "online" }, { serverId: "c", status: "offline" }], ["a"], false), true);
 });

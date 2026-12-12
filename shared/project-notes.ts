@@ -78,3 +78,12 @@ export function writeSummary(targets: { hostId: string }[], fulfilled: boolean[]
 export function isLegacyDraft(draft: NoteDraft | null, sharedText: string | null, oldNote: string) {
   return draft !== null && sharedText === null && oldNote !== "" && draft.base === oldNote;
 }
+
+type HostState = { serverId: string; status: string };
+
+// Every online host has answered (listed or failed), and hosts still idle/connecting stop blocking after the grace period.
+export function hostsSettled(hosts: readonly HostState[], answered: readonly string[], graceOver: boolean) {
+  const pending = hosts.some((host) => host.status === "idle" || host.status === "connecting");
+  return (graceOver || !pending) &&
+    hosts.filter((host) => host.status === "online").every((host) => answered.includes(host.serverId));
+}
